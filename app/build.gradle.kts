@@ -12,8 +12,8 @@ android {
         applicationId = "id.frmdeveloper.gallery"
         minSdk = 30
         targetSdk = 36
-        versionCode = 108
-        versionName = "1.107"
+        versionCode = 117
+        versionName = "1.116"
     }
 
     // Kunci tanda tangan DIPIN ke file di dalam project (persisten di workspace).
@@ -44,6 +44,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
     lint {
@@ -85,6 +90,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
     implementation("io.coil-kt:coil-video:2.7.0")
+    implementation("org.apache.commons:commons-net:3.11.1")
+    implementation("com.github.mwiede:jsch:0.2.23")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")

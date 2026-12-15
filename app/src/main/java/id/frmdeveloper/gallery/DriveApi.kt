@@ -391,15 +391,19 @@ object DriveApi {
         return hasil
     }
 
-    /** Upload resumable satu item lokal ke root Drive. True bila 200/201. */
-    fun upload(context: Context, item: MediaItem, akun: AkunDrive): Boolean {
+    /** Upload resumable satu item lokal ke Drive (root, atau folder
+     * [parentId] bila diisi). True bila 200/201. */
+    fun upload(context: Context, item: MediaItem, akun: AkunDrive, parentId: String? = null): Boolean {
         val token = accessTokenBlocking(akun) ?: return false
         return runCatching {
             // buka sesi upload resumable
             val meta = JSONObject()
                 .put("name", item.name)
                 .put("mimeType", item.mime.ifEmpty { "application/octet-stream" })
-                .toString()
+            if (!parentId.isNullOrBlank()) {
+                meta.put("parents", org.json.JSONArray().put(parentId))
+            }
+            val metaStr = meta.toString()
             val conn = (URL("$UPLOAD_API/files?uploadType=resumable").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
@@ -410,7 +414,7 @@ object DriveApi {
                 setRequestProperty("X-Upload-Content-Type", item.mime)
                 if (item.size > 0) setRequestProperty("X-Upload-Content-Length", item.size.toString())
             }
-            conn.outputStream.use { it.write(meta.toByteArray(Charsets.UTF_8)) }
+            conn.outputStream.use { it.write(metaStr.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) error("sesi upload HTTP ${conn.responseCode}")
             val session = conn.getHeaderField("Location") ?: error("tidak ada URL sesi upload")
 

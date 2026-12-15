@@ -3,6 +3,7 @@ package id.frmdeveloper.gallery
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.VideoFrameDecoder
 
 /**
  * Application: daftarkan fetcher cover lagu ke ImageLoader bawaan Coil,
@@ -14,6 +15,7 @@ class GaleriApp : Application(), ImageLoaderFactory {
         ImageLoader.Builder(this)
             .components {
                 add(FetcherCoverLagu.Factory(applicationContext))
+                add(VideoFrameDecoder.Factory())
             }
             .build()
 }

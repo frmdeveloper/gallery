@@ -17,3 +17,7 @@
 -keep class id.frmchan.drivegallery.Album { *; }
 # org.json bawaan Android — jangan disentuh
 -dontwarn org.json.**
+-keep class com.jcraft.jsch.** { *; }
+-keep class org.apache.commons.net.** { *; }
+-dontwarn com.jcraft.jsch.**
+-dontwarn org.apache.commons.net.**

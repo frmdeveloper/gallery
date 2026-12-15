@@ -11,7 +11,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-enum class AlbumKind { LOCAL, DRIVE, FAVORITES }
+enum class AlbumKind { LOCAL, DRIVE, FAVORITES, SERVER }
 
 data class MediaItem(
     val key: String,            // uri string, unik
@@ -34,6 +34,8 @@ data class MediaItem(
     val akunDrive: String = "",
     val driveId: String = "",     // khusus item Drive API: id file di Drive
     val thumbUrl: String = "",    // khusus item Drive API: thumbnailLink (grid)
+    /** Id server FTP/SFTP pemilik item (khusus item server); kosong buat lokal/Drive. */
+    val serverId: String = "",
 )
 
 data class Album(
@@ -53,7 +55,7 @@ data class Album(
 val LocaleID: Locale = Locale("id", "ID")
 
 /** Sumber penyimpanan sebuah album — ditampilkan sbg ikon di pojok kartu. */
-enum class IkonSumber { DRIVE, HP, SD, USB, FAVORIT }
+enum class IkonSumber { DRIVE, HP, SD, USB, FAVORIT, SERVER }
 
 /**
  * Klasifikasikan folder lokal: HP (penyimpanan utama) / kartu SD / USB.
@@ -87,6 +89,7 @@ fun Album.denganIkon(context: Context): Album = copy(
     ikon = when (kind) {
         AlbumKind.DRIVE -> IkonSumber.DRIVE
         AlbumKind.FAVORITES -> IkonSumber.FAVORIT
+        AlbumKind.SERVER -> IkonSumber.SERVER
         AlbumKind.LOCAL -> ikonSumberLokal(context, items.firstOrNull()?.path ?: "")
     },
 )
@@ -145,6 +148,8 @@ data class AudioItem(
     val path: String = "",
     /** Email akun Drive pemilik lagu ini (multi-akun); kosong buat lokal. */
     val akunDrive: String = "",
+    /** Id server FTP/SFTP pemilik lagu ini; kosong buat lokal/Drive. */
+    val serverId: String = "",
 )
 
 /** Grup audio ala Album: "Semua audio" + satu per folder. */

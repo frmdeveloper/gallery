@@ -39,7 +39,22 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     var driveAlbums: List<Album> by mutableStateOf(emptyList())
         private set
     var driveItems: List<MediaItem> by mutableStateOf(emptyList())
+
+    var serverDaftar: List<ServerMedia> by mutableStateOf(emptyList())
         private set
+    var serverAlbums: List<Album> by mutableStateOf(emptyList())
+        private set
+    var serverItems: List<MediaItem> by mutableStateOf(emptyList())
+        private set
+    var serverSedangMuat by mutableStateOf(false)
+        private set
+
+    // Cache komposisi audio (lokal/Drive/server) — dideklarasikan di
+    // atas blok init biar selalu sudah terinisialisasi sebelum ada
+    // panggilan susunAudio() dari jalur mana pun.
+    private var laguLokalTerakhir: List<AudioItem> = emptyList()
+    private var laguDriveTerakhir: List<AudioItem> = emptyList()
+    private var serverLagu: List<AudioItem> = emptyList()
     var favorites: Set<String> by mutableStateOf(FavoritesStore.load(app))
         private set
     var driveTreeUri: Uri? by mutableStateOf(DriveStore.loadTreeUri(app))
@@ -107,6 +122,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         // Daftar akun dimuat DriveStore (termasuk migrasi login tunggal
         // lama jadi akun pertama); state turunan disamakan dari situ.
         sinkronAkun()
+        mulaiServer()
         hubungkanKontroler()
         // Polling posisi lagu buat seekbar pemutar (murah: 2x per detik,
         // cuma baca field player, tidak ada IO).
@@ -168,6 +184,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     /** Ubah nama berkas: lokal via MediaStore, Drive via API. */
     fun gantiNama(item: MediaItem, namaBaru: String) {
         if (namaBaru.isBlank() || namaBaru == item.name) return
+        if (item.serverId.isNotEmpty()) {
+            beriTahu("Item server tidak bisa diganti nama")
+            return
+        }
         viewModelScope.launch {
             if (item.isDrive) {
                 val akun = daftarAkunDrive.firstOrNull { it.email == item.akunDrive }
@@ -284,6 +304,9 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 beriTahu(if (n == 0) "Sudah di Favorit semua" else "$n ditambah ke Favorit")
             }
+            AlbumKind.SERVER -> {
+                beriTahu("Album server cuma buat dilihat, tidak bisa jadi tujuan pindah")
+            }
             AlbumKind.LOCAL -> pindahLokalBanyak(items, album)
             AlbumKind.DRIVE -> pindahDriveBanyak(items, album)
         }
@@ -300,7 +323,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun pindahLokalBanyak(items: List<MediaItem>, album: Album, targetOverride: String? = null) {
-        val lokal = items.filter { !it.isDrive }
+        val lokal = items.filter { !it.isDrive && it.serverId.isEmpty() }
         if (lokal.isEmpty()) {
             beriTahu("Foto Drive cuma bisa pindah ke album Drive")
             return
@@ -485,11 +508,14 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             AlbumKind.FAVORITES -> pindahBanyakKeAlbum(items, album)
             AlbumKind.LOCAL -> salinLokalBanyak(items, album)
             AlbumKind.DRIVE -> salinDriveBanyak(items, album)
+            AlbumKind.SERVER -> {
+                beriTahu("Album server cuma buat dilihat, tidak bisa jadi tujuan salin")
+            }
         }
     }
 
     private fun salinLokalBanyak(items: List<MediaItem>, album: Album) {
-        val lokal = items.filter { !it.isDrive }
+        val lokal = items.filter { !it.isDrive && it.serverId.isEmpty() }
         if (lokal.isEmpty()) {
             beriTahu("Foto Drive cuma bisa disalin ke album Drive")
             return
@@ -572,22 +598,36 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             beriTahu("Folder tujuan tidak dikenal")
             return
         }
-        val kandidat = items.filter { it.isDrive && it.akunDrive == album.akun }
-        if (kandidat.isEmpty()) {
+        // Dua jalur: foto Drive akun yg sama disalin server-side
+        // (files.copy); foto LOKAL di-UPLOAD ke folder tujuan. Dulu
+        // foto lokal ditolak semua ("Tidak ada yg bisa disalin") —
+        // laporan user 2026-12-07. Foto Drive akun LAIN dilewati.
+        val dariDrive = items.filter { it.isDrive && it.akunDrive == album.akun }
+        val dariLokal = items.filter { !it.isDrive && it.serverId.isEmpty() }
+        val dilewati = items.size - dariDrive.size - dariLokal.size
+        if (dariDrive.isEmpty() && dariLokal.isEmpty()) {
             beriTahu("Tidak ada yg bisa disalin ke ${album.name}")
             return
         }
-        beriTahu("Menyalin ${kandidat.size} ke ${album.name}…")
+        val ctx = getApplication<Application>()
+        beriTahu("Menyalin ${dariDrive.size + dariLokal.size} ke ${album.name}…")
         viewModelScope.launch {
             var ok = 0
             withContext(Dispatchers.IO) {
-                for (item in kandidat) {
+                for (item in dariDrive) {
                     if (DriveApi.salinFile(akun, item.driveId, parentBaru)) ok++
                 }
+                for (item in dariLokal) {
+                    if (DriveApi.upload(ctx, item, akun, parentBaru)) ok++
+                }
             }
+            val total = dariDrive.size + dariLokal.size
             beriTahu(
-                if (ok == kandidat.size) "$ok disalin ke ${album.name}"
-                else "$ok dari ${kandidat.size} berhasil disalin"
+                buildString {
+                    append("$ok disalin ke ${album.name}")
+                    val tidakIkut = (total - ok) + dilewati
+                    if (tidakIkut > 0) append(" • $tidakIkut tidak ikut")
+                }
             )
             if (ok > 0) reloadDrive()
         }
@@ -846,6 +886,170 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- SERVER FTP/SFTP ----
+
+    /**
+     * Susun ulang laguDaftar + audioFolders dari tiga sumber (lokal,
+     * Drive, server) — dipakai reloadAudio & sinkronServer biar lagu
+     * server ikut tampil tanpa memuat ulang sumber lain.
+     */
+    private fun susunAudio() {
+        val lokal = laguLokalTerakhir
+        val drive = laguDriveTerakhir
+        val server = serverLagu
+        laguDaftar = lokal + drive + server
+        audioFolders = buildList {
+            if (laguDaftar.isNotEmpty()) {
+                add(AudioFolder(id = "semua", name = "Semua audio", items = laguDaftar))
+            }
+            lokal.groupBy { it.folder }
+                .entries
+                .sortedBy { it.key.lowercase() }
+                .forEach { (nama, items) ->
+                    add(AudioFolder(id = "folder:$nama", name = nama, items = items))
+                }
+            drive.groupBy { it.folder }
+                .entries
+                .sortedBy { it.key.lowercase() }
+                .forEach { (nama, items) ->
+                    add(
+                        AudioFolder(
+                            id = "drivefolder:$nama",
+                            name = nama,
+                            items = items,
+                            sumber = "drive",
+                        )
+                    )
+                }
+            server.groupBy { it.folder }
+                .entries
+                .sortedBy { it.key.lowercase() }
+                .forEach { (nama, items) ->
+                    add(
+                        AudioFolder(
+                            id = "serverfolder:$nama",
+                            name = nama,
+                            items = items,
+                            sumber = "server",
+                        )
+                    )
+                }
+        }
+    }
+
+    private fun mulaiServer() {
+        val ctx = getApplication<Application>()
+        serverDaftar = ServerStore.muat(ctx)
+        ProxyServer.cariServer = { id -> serverDaftar.firstOrNull { it.id == id } }
+        ProxyServer.mulai()
+        // Ditunda LEWAT ANTREAN main looper (Dispatchers.Main, BUKAN
+        // immediate): sinkronServer nyusun ulang daftar audio — properti
+        // audionya dideklarasikan di bawah blok init, delegatenya belum
+        // siap selama konstruktor masih jalan. viewModelScope biasa
+        // (Main.immediate) bisa jalan inline di thread utama sampai
+        // suspensi pertama, dan jalur server-kosong tidak punya suspensi
+        // sebelum susunAudio() — itu biang crash v1.110/v1.111.
+        viewModelScope.launch(Dispatchers.Main) { sinkronServer() }
+    }
+
+    /** Pindai semua server tersimpan; hasilnya album per server +
+     * lagu yg digabung ke daftar audio. Gagal per server = albumnya
+     * kosong, server lain tetap tampil. */
+    fun sinkronServer() {
+        val daftar = serverDaftar
+        if (daftar.isEmpty()) {
+            serverAlbums = emptyList()
+            serverItems = emptyList()
+            serverLagu = emptyList()
+            susunAudio()
+            return
+        }
+        serverSedangMuat = true
+        viewModelScope.launch {
+            val hasil = withContext(Dispatchers.IO) {
+                daftar.map { srv ->
+                    srv to runCatching { pindaiServer(srv) }.getOrDefault(emptyList())
+                }
+            }
+            val albumBaru = mutableListOf<Album>()
+            val itemBaru = mutableListOf<MediaItem>()
+            val laguBaru = mutableListOf<AudioItem>()
+            for ((srv, berkas) in hasil) {
+                val mediaSrv = mutableListOf<MediaItem>()
+                for (b in berkas) {
+                    when (kategoriBerkas(b.nama)) {
+                        0, 1 -> mediaSrv += MediaItem(
+                            key = "server:${srv.id}:${b.path}",
+                            uri = Uri.parse(urlProxyServer(srv, b.path)),
+                            name = b.nama,
+                            mime = mimeDariNama(b.nama),
+                            size = b.ukuran,
+                            dateMillis = b.diubahMs,
+                            isVideo = kategoriBerkas(b.nama) == 1,
+                            bucketName = srv.nama,
+                            path = b.path,
+                            serverId = srv.id,
+                        )
+                        2 -> laguBaru += AudioItem(
+                            key = "serveraudio:${srv.id}:${b.path}",
+                            uri = Uri.parse(urlProxyServer(srv, b.path)),
+                            title = b.nama.substringBeforeLast('.', b.nama),
+                            artist = srv.nama,
+                            album = b.path.substringBeforeLast('/')
+                                .substringAfterLast('/').ifBlank { srv.nama },
+                            durationMs = 0,
+                            artUri = Uri.EMPTY,
+                            dateMillis = b.diubahMs,
+                            folder = srv.nama,
+                            serverId = srv.id,
+                        )
+                    }
+                }
+                itemBaru += mediaSrv
+                if (mediaSrv.isNotEmpty()) {
+                    albumBaru += Album(
+                        id = "server:${srv.id}",
+                        name = srv.nama,
+                        kind = AlbumKind.SERVER,
+                        items = mediaSrv.sortedByDescending { it.dateMillis },
+                        akun = srv.id,
+                    )
+                }
+            }
+            serverItems = itemBaru
+            serverAlbums = albumBaru
+            serverLagu = laguBaru
+            serverSedangMuat = false
+            susunAudio()
+        }
+    }
+
+    fun tambahServer(server: ServerMedia) {
+        serverDaftar = serverDaftar + server
+        ServerStore.simpan(getApplication(), serverDaftar)
+        sinkronServer()
+    }
+
+    fun ubahServer(server: ServerMedia) {
+        serverDaftar = serverDaftar.map { if (it.id == server.id) server else it }
+        ServerStore.simpan(getApplication(), serverDaftar)
+        sinkronServer()
+    }
+
+    fun hapusServer(id: String) {
+        serverDaftar = serverDaftar.filter { it.id != id }
+        ServerStore.simpan(getApplication(), serverDaftar)
+        sinkronServer()
+    }
+
+    /** Tes koneksi satu server; selesai(null) = sukses. */
+    fun tesServer(server: ServerMedia, selesai: (String?) -> Unit) {
+        viewModelScope.launch {
+            val e = withContext(Dispatchers.IO) { tesKoneksiServer(server) }
+            selesai(e)
+        }
+    }
+
     // ---- SAMPAH (lokal + Drive) ----
     var sampahLokal: List<MediaItem> by mutableStateOf(emptyList())
         private set
@@ -944,33 +1148,9 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 emptyList()
             }
-            laguDaftar = lokal + drive
-            // Susun ala galeri: "Semua audio" (gabungan) paling atas, lalu
-            // folder lokal A-Z, lalu folder Drive A-Z
-            audioFolders = buildList {
-                if (laguDaftar.isNotEmpty()) {
-                    add(AudioFolder(id = "semua", name = "Semua audio", items = laguDaftar))
-                }
-                lokal.groupBy { it.folder }
-                    .entries
-                    .sortedBy { it.key.lowercase() }
-                    .forEach { (nama, items) ->
-                        add(AudioFolder(id = "folder:$nama", name = nama, items = items))
-                    }
-                drive.groupBy { it.folder }
-                    .entries
-                    .sortedBy { it.key.lowercase() }
-                    .forEach { (nama, items) ->
-                        add(
-                            AudioFolder(
-                                id = "drivefolder:$nama",
-                                name = nama,
-                                items = items,
-                                sumber = "drive",
-                            )
-                        )
-                    }
-            }
+            laguLokalTerakhir = lokal
+            laguDriveTerakhir = drive
+            susunAudio()
           } finally {
             audioSedangDimuat = false
           }
@@ -1460,12 +1640,12 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun isFavorite(item: MediaItem) = item.key in favorites
 
     fun favoritesAlbum(): Album {
-        val all = (media + driveItems).filter { it.key in favorites }
+        val all = (media + driveItems + serverItems).filter { it.key in favorites }
         return Album(id = "favorites", name = "Favorit", kind = AlbumKind.FAVORITES, items = all)
     }
 
     fun uploadToDrive(items: List<MediaItem>) {
-        val locals = items.filter { !it.isDrive }
+        val locals = items.filter { !it.isDrive && it.serverId.isEmpty() }
         if (locals.isEmpty()) {
             message = "Tidak ada file lokal untuk di-upload"
             return

@@ -186,7 +186,6 @@ class MainActivity : ComponentActivity() {
                         // Latar terekam: mesh digambar + direkam biar
                         // elemen kaca bisa nyampel backdrop asli (v1.92).
                         LatarKacaTerekam { AppRoot() }
-                        LayarSplash()
                     }
                 }
             }
@@ -401,58 +400,6 @@ private fun BottomPillBar(current: Screen, onSelect: (Screen) -> Unit) {
     }
 }
 
-/**
- * Splash ala WhatsApp: latar putih, ikon galeri di tengah, logo FRM di
- * bawah. Tampil singkat di atas konten saat aplikasi dibuka (konten di
- * belakangnya sudah termuat), lalu hilang sendiri.
- */
-@Composable
-private fun LayarSplash() {
-    var tampil by remember { mutableStateOf(true) }
-    var memudar by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(2000)
-        memudar = true
-        delay(520)
-        tampil = false
-    }
-    if (!tampil) return
-    // Keluarnya MEMUDAR halus (bukan potong kasar) + ikon membesar sedikit
-    val alphaKeluar by animateFloatAsState(
-        targetValue = if (memudar) 0f else 1f,
-        animationSpec = tween(480, easing = FastOutSlowInEasing),
-        label = "splashKeluar",
-    )
-    Box(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = alphaKeluar },
-    ) {
-        LatarKacaApp()
-        Image(
-            painter = painterResource(R.drawable.ic_launcher_art),
-            contentDescription = null,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(128.dp)
-                .shadow(10.dp, RoundedCornerShape(30.dp))
-                .clip(RoundedCornerShape(30.dp))
-                .graphicsLayer {
-                    val membesar = 1f + (1f - alphaKeluar) * 0.07f
-                    scaleX = membesar
-                    scaleY = membesar
-                },
-        )
-        Image(
-            painter = painterResource(R.drawable.logo_frm),
-            contentDescription = null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 44.dp)
-                .height(56.dp),
-        )
-    }
-}
 
 @Composable
 private fun AppRoot(vm: GalleryViewModel = viewModel()) {
@@ -755,8 +702,11 @@ private fun AppRoot(vm: GalleryViewModel = viewModel()) {
     }
 
     fun eksekusiHapus(items: List<MediaItem>, goBackAfter: Boolean) {
+        if (items.any { it.serverId.isNotEmpty() }) {
+            vm.beriTahu("Item server tidak bisa dihapus dari galeri")
+        }
         val driveApiItems = items.filter { it.driveId.isNotBlank() }
-        val locals = items.filter { !it.isDrive }
+        val locals = items.filter { !it.isDrive && it.serverId.isEmpty() }
         if (driveApiItems.isNotEmpty()) {
             vm.deleteDriveItems(driveApiItems) {
                 selection = emptySet()
@@ -937,6 +887,7 @@ private fun AppRoot(vm: GalleryViewModel = viewModel()) {
                 MenuScreen(
                     vm = vm,
                     onOpenFavorites = { screen = Screen.AlbumDetail(vm.favoritesAlbum()) },
+                    onOpenAlbum = { album -> screen = Screen.AlbumDetail(album) },
                     onLoginAkunLain = { vm.loginAkunLain() },
                     onOpenTrash = { screen = Screen.Sampah },
                 )

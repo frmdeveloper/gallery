@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -161,6 +162,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -1030,21 +1032,23 @@ fun TimelineScreen(
     ) {
         if (albumTerpilihId != null) albumTerpilihId = null else panelTerbuka = false
     }
-    val daftarAlbumPanel = remember(vm.localAlbums, vm.driveAlbums, vm.favorites, vm.media, vm.driveItems) {
+    val daftarAlbumPanel = remember(vm.localAlbums, vm.driveAlbums, vm.serverAlbums, vm.favorites, vm.media, vm.driveItems) {
         buildList {
             val fav = vm.favoritesAlbum()
             if (fav.count > 0) add(fav)
             addAll(vm.driveAlbums)
+            addAll(vm.serverAlbums)
             addAll(vm.localAlbums)
         }.map { it.denganIkon(ctxUi) }
     }
     val albumTerpilih = daftarAlbumPanel.firstOrNull { it.id == albumTerpilihId }
-    val tampilGrid = remember(items, albumTerpilih, vm.media, vm.driveItems, vm.favorites, query) {
+    val tampilGrid = remember(items, albumTerpilih, vm.media, vm.driveItems, vm.serverItems, vm.favorites, query) {
         val a = albumTerpilih ?: return@remember items
         val dasar = when (a.kind) {
             AlbumKind.LOCAL -> vm.media.filter { "local:${it.bucketId}" == a.id }
             AlbumKind.DRIVE -> vm.driveItems.filter { item -> a.items.any { d -> d.key == item.key } }
-            AlbumKind.FAVORITES -> (vm.media + vm.driveItems).filter { it.key in vm.favorites }
+            AlbumKind.SERVER -> vm.serverItems.filter { item -> a.items.any { d -> d.key == item.key } }
+            AlbumKind.FAVORITES -> (vm.media + vm.driveItems + vm.serverItems).filter { it.key in vm.favorites }
         }.ifEmpty { a.items }.sortedByDescending { it.dateMillis }
         if (query.isBlank()) dasar else dasar.filter { it.name.contains(query, ignoreCase = true) }
     }
@@ -1529,11 +1533,12 @@ fun AlbumsScreen(
         )
     }
 
-    val albums = remember(vm.localAlbums, vm.driveAlbums, vm.favorites, vm.media, vm.driveItems) {
+    val albums = remember(vm.localAlbums, vm.driveAlbums, vm.serverAlbums, vm.favorites, vm.media, vm.driveItems) {
         buildList {
             val fav = vm.favoritesAlbum()
             if (fav.count > 0) add(fav)
             addAll(vm.driveAlbums)
+            addAll(vm.serverAlbums)
             addAll(vm.localAlbums)
         }.map { it.denganIkon(ctx) }
     }
@@ -1690,6 +1695,10 @@ fun AlbumsScreen(
                     IkonSumber.FAVORIT -> Icon(
                         Icons.Filled.Favorite, "Favorit",
                         tint = Color(0xFFFF6B81), modifier = Modifier.size(13.dp),
+                    )
+                    IkonSumber.SERVER -> Icon(
+                        Icons.Filled.Dns, "Server",
+                        tint = Color.White, modifier = Modifier.size(13.dp),
                     )
                 }
             }
@@ -1883,11 +1892,12 @@ fun AlbumDetailScreen(
     var panelTerbuka by rememberSaveable { mutableStateOf(false) }
     var albumTerpilihId by remember(album.id) { mutableStateOf(album.id) }
     var menuDetailOpen by remember { mutableStateOf(false) }
-    val daftarAlbumDetail = remember(vm.localAlbums, vm.driveAlbums, vm.favorites, vm.media, vm.driveItems) {
+    val daftarAlbumDetail = remember(vm.localAlbums, vm.driveAlbums, vm.serverAlbums, vm.favorites, vm.media, vm.driveItems) {
         buildList {
             val fav = vm.favoritesAlbum()
             if (fav.count > 0) add(fav)
             addAll(vm.driveAlbums)
+            addAll(vm.serverAlbums)
             addAll(vm.localAlbums)
         }.map { it.denganIkon(ctxUiDetail) }
     }
@@ -1896,13 +1906,16 @@ fun AlbumDetailScreen(
     // tombol Kembali di dalam album LANGSUNG keluar album (handler induk di
     // MainActivity), BUKAN menutup panel / mengembalikan album panel dulu.
     // Item album dihitung ulang dari sumber terbaru (lokal / drive / favorit)
-    val freshItems = remember(albumAktif.id, vm.media, vm.driveItems, vm.favorites) {
+    val freshItems = remember(albumAktif.id, vm.media, vm.driveItems, vm.serverItems, vm.favorites) {
         when (albumAktif.kind) {
             AlbumKind.LOCAL -> vm.media.filter { "local:${it.bucketId}" == albumAktif.id }
             AlbumKind.DRIVE -> vm.driveItems.filter { item ->
                 vm.driveAlbums.any { it.id == albumAktif.id && it.items.any { d -> d.key == item.key } }
             }
-            AlbumKind.FAVORITES -> (vm.media + vm.driveItems).filter { it.key in vm.favorites }
+            AlbumKind.SERVER -> vm.serverItems.filter { item ->
+                albumAktif.items.any { d -> d.key == item.key }
+            }
+            AlbumKind.FAVORITES -> (vm.media + vm.driveItems + vm.serverItems).filter { it.key in vm.favorites }
         }.ifEmpty { albumAktif.items }
     }
     // === Mode pilih: krom mengambang + sheet album + dialog album baru ===
@@ -2178,10 +2191,14 @@ private fun BarisMenu(
 fun MenuScreen(
     vm: GalleryViewModel,
     onOpenFavorites: () -> Unit,
+    onOpenAlbum: (Album) -> Unit = {},
     onLoginAkunLain: () -> Unit = {},
     onOpenTrash: () -> Unit = {},
 ) {
     var akunKeluar by remember { mutableStateOf<String?>(null) }
+    var serverDipilih by remember { mutableStateOf<ServerMedia?>(null) }
+    var serverForm by remember { mutableStateOf<ServerMedia?>(null) }
+    var tampilPilihTambah by remember { mutableStateOf(false) }
     val ctxMenu = LocalContext.current
     // === Tambah akun: dialog Google dikunci ke akun yg dipilih user ===
     var pilihAkun by remember { mutableStateOf<List<String>?>(null) }
@@ -2422,19 +2439,6 @@ fun MenuScreen(
                         }
                     }
                 }
-                PemisahMenu()
-                BarisMenu(
-                    judul = "Tambah akun",
-                    sub = if (vm.loginMenunggu) "Menunggu login…" else null,
-                    onClick = {
-                        if (vm.loginMenunggu) vm.batalLogin() else mulaiTambahAkun()
-                    },
-                ) {
-                    Icon(
-                        Icons.Filled.Add, "Tambah akun",
-                        tint = warnaIkonMenu(), modifier = Modifier.size(24.dp),
-                    )
-                }
                 if (vm.driveLoading) {
                     PemisahMenu()
                     BarisMenu(judul = "Memuat isi Drive…") {
@@ -2451,7 +2455,95 @@ fun MenuScreen(
                     }
                 }
             }
+            if (vm.serverDaftar.isNotEmpty()) PemisahMenu()
+            vm.serverDaftar.forEachIndexed { idx, srv ->
+                if (idx > 0) PemisahMenu()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = {
+                                val album = vm.serverAlbums.firstOrNull { it.id == "server:${srv.id}" }
+                                if (album != null) {
+                                    onOpenAlbum(album)
+                                } else {
+                                    vm.sinkronServer()
+                                    vm.beriTahu("Server ${srv.nama} belum selesai dipindai — coba lagi sebentar")
+                                }
+                            },
+                            onLongClick = { serverDipilih = srv },
+                        )
+                        .padding(horizontal = 20.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Dns, "Server",
+                            tint = warnaIkonMenu(), modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(srv.nama, color = warnaTeksMenu(), fontSize = 16.sp)
+                        Text(
+                            "${srv.protokol}://${srv.host}:${srv.port}${srv.folder}",
+                            color = warnaSubMenu(), fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+            if (vm.serverSedangMuat) {
+                PemisahMenu()
+                BarisMenu(judul = "Memindai server…") {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
+            PemisahMenu()
+            Box {
+                BarisMenu(
+                    judul = "Tambah",
+                    sub = if (vm.loginMenunggu) "Menunggu login…" else null,
+                    onClick = { tampilPilihTambah = true },
+                ) {
+                    Icon(
+                        Icons.Filled.Add, "Tambah",
+                        tint = warnaIkonMenu(), modifier = Modifier.size(24.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = tampilPilihTambah, onDismissRequest = { tampilPilihTambah = false },
+                    modifier = Modifier.kacaMenu(RoundedCornerShape(20.dp), gelap = gelapAktif()),
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = Color.Transparent,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Akun Google Drive") },
+                        leadingIcon = {
+                            Image(
+                                painter = painterResource(R.drawable.logo_drive),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            tampilPilihTambah = false
+                            if (vm.loginMenunggu) vm.batalLogin() else mulaiTambahAkun()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Server FTP/SFTP") },
+                        leadingIcon = { Icon(Icons.Filled.Dns, null, modifier = Modifier.size(20.dp)) },
+                        onClick = {
+                            tampilPilihTambah = false
+                            serverForm = ServerMedia("", "", "ftp", "", 21, "", "", "/")
+                        },
+                    )
+                }
+            }
         }
+
 
         // ===== Umum =====
         LabelSeksi("Umum")
@@ -2534,7 +2626,7 @@ fun MenuScreen(
         KartuMenu {
             BarisMenu(
                 judul = "Source GitHub",
-                sub = "Galeri FRM 1.107",
+                sub = "Galeri FRM 1.116",
                 onClick = {
                     runCatching {
                         ctxMenu.startActivity(
@@ -2672,6 +2764,21 @@ fun MenuScreen(
                 TextButton(onClick = { akunKeluar = null }) { Text("Batal") }
             },
         )
+    }
+
+    serverDipilih?.let { srv ->
+        DialogAksiServer(
+            vm = vm,
+            server = srv,
+            onTutup = { serverDipilih = null },
+            onEdit = {
+                serverDipilih = null
+                serverForm = srv
+            },
+        )
+    }
+    serverForm?.let { srv ->
+        DialogServer(vm = vm, awal = srv, onTutup = { serverForm = null })
     }
 }
 
@@ -3047,13 +3154,19 @@ fun AudioScreen(
     }
     BackHandler(enabled = memilihLagu) { pilihanLagu = emptySet() }
     fun aksiHapusLagu(daftar: List<AudioItem>) {
-        val lokal = daftar.filter { it.akunDrive.isBlank() }
+        val lokal = daftar.filter { it.akunDrive.isBlank() && it.serverId.isEmpty() }
         if (lokal.isEmpty()) {
-            vm.beriTahu("Lagu Drive tidak bisa dihapus dari sini")
+            vm.beriTahu(
+                if (daftar.any { it.serverId.isNotEmpty() }) {
+                    "Lagu server tidak bisa dihapus dari sini"
+                } else {
+                    "Lagu Drive tidak bisa dihapus dari sini"
+                }
+            )
             return
         }
         if (lokal.size < daftar.size) {
-            vm.beriTahu("${daftar.size - lokal.size} lagu Drive dilewati")
+            vm.beriTahu("${daftar.size - lokal.size} lagu Drive/server dilewati")
         }
         penghapusLagu.value = lokal
         val permintaan = MediaStore.createDeleteRequest(
@@ -3628,13 +3741,19 @@ fun AudioTracksScreen(
     }
     BackHandler(enabled = memilihLagu) { pilihanLagu = emptySet() }
     fun aksiHapusLagu(daftar: List<AudioItem>) {
-        val lokal = daftar.filter { it.akunDrive.isBlank() }
+        val lokal = daftar.filter { it.akunDrive.isBlank() && it.serverId.isEmpty() }
         if (lokal.isEmpty()) {
-            vm.beriTahu("Lagu Drive tidak bisa dihapus dari sini")
+            vm.beriTahu(
+                if (daftar.any { it.serverId.isNotEmpty() }) {
+                    "Lagu server tidak bisa dihapus dari sini"
+                } else {
+                    "Lagu Drive tidak bisa dihapus dari sini"
+                }
+            )
             return
         }
         if (lokal.size < daftar.size) {
-            vm.beriTahu("${daftar.size - lokal.size} lagu Drive dilewati")
+            vm.beriTahu("${daftar.size - lokal.size} lagu Drive/server dilewati")
         }
         penghapusLagu.value = lokal
         val permintaan = MediaStore.createDeleteRequest(
@@ -4147,48 +4266,139 @@ fun BarisTransportPemutar(
     nextAktif: Boolean = true,
 ) {
     // Trio transport SAJA di tengah — tombol bintang favorit DIHAPUS
-    // (perintah user 2026-11-12 malam; bintang itu ikut dari referensi
-    // iOS v1.82, sebelumnya emang gak ada). Favorit tetap bisa dari
-    // menu ekor pemutar.
+    // (perintah user 2026-11-12 malam). Ikon digambar sendiri TEBAL &
+    // BESAR ala referensi user 2026-12-15: prev/next = segitiga ganda
+    // gemuk, pause = dua balok tebal, play = segitiga besar — ikon
+    // Material (SkipPrevious dll) dinilai kekecilan & ketipisan.
     Row(
-        modifier = Modifier.fillMaxWidth().height(u * 84),
+        modifier = Modifier.fillMaxWidth().height(u * 112),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Box(
-            Modifier.width(u * 83).fillMaxHeight()
+            Modifier.width(u * 106).fillMaxHeight()
                 .clickable(enabled = prevAktif, onClick = onPrev),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.Filled.SkipPrevious, "Sebelumnya",
-                tint = Color.White.copy(alpha = if (prevAktif) 1f else 0.35f),
-                modifier = Modifier.size(u * 84),
+            IkonTransportTebal(
+                jenis = "prev",
+                warna = Color.White.copy(alpha = if (prevAktif) 1f else 0.35f),
+                modifier = Modifier.size(u * 98),
             )
         }
-        Spacer(Modifier.width(u * 50))
+        Spacer(Modifier.width(u * 44))
         Box(
-            Modifier.width(u * 100).fillMaxHeight().clickable(onClick = onPlayPause),
+            Modifier.width(u * 120).fillMaxHeight().clickable(onClick = onPlayPause),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                if (muter) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                if (muter) "Jeda" else "Putar",
-                tint = Color.White,
-                modifier = Modifier.size(u * 96),
+            IkonTransportTebal(
+                jenis = if (muter) "pause" else "play",
+                warna = Color.White,
+                modifier = Modifier.size(u * 112),
             )
         }
-        Spacer(Modifier.width(u * 51))
+        Spacer(Modifier.width(u * 44))
         Box(
-            Modifier.width(u * 83).fillMaxHeight()
+            Modifier.width(u * 106).fillMaxHeight()
                 .clickable(enabled = nextAktif, onClick = onNext),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.Filled.SkipNext, "Berikutnya",
-                tint = Color.White.copy(alpha = if (nextAktif) 1f else 0.35f),
-                modifier = Modifier.size(u * 84),
+            IkonTransportTebal(
+                jenis = "next",
+                warna = Color.White.copy(alpha = if (nextAktif) 1f else 0.35f),
+                modifier = Modifier.size(u * 98),
             )
+        }
+    }
+}
+
+/**
+ * Ikon transport TEBAL gambar-sendiri (referensi user 2026-12-15):
+ * prev/next segitiga ganda gemuk membulat, play segitiga besar,
+ * pause dua balok tebal membulat. Koordinat fraksi dari kotak ikon.
+ */
+@Composable
+private fun IkonTransportTebal(jenis: String, warna: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        fun segitiga(titik: List<Offset>, radius: Float): Path {
+            val jalur = Path()
+            val n = titik.size
+            for (i in 0 until n) {
+                val kini = titik[i]
+                val sebelum = titik[(i + n - 1) % n]
+                val sesudah = titik[(i + 1) % n]
+                val keSebelum = sebelum - kini
+                val keSesudah = sesudah - kini
+                val dSebelum = keSebelum.getDistance().coerceAtLeast(1f)
+                val dSesudah = keSesudah.getDistance().coerceAtLeast(1f)
+                val r = radius.coerceAtMost(dSebelum / 2f).coerceAtMost(dSesudah / 2f)
+                val p1 = kini + keSebelum / dSebelum * r
+                val p2 = kini + keSesudah / dSesudah * r
+                if (i == 0) jalur.moveTo(p1.x, p1.y) else jalur.lineTo(p1.x, p1.y)
+                jalur.quadraticBezierTo(kini.x, kini.y, p2.x, p2.y)
+            }
+            jalur.close()
+            return jalur
+        }
+        when (jenis) {
+            "play" -> {
+                val jalur = segitiga(
+                    listOf(
+                        Offset(w * 0.24f, h * 0.10f),
+                        Offset(w * 0.24f, h * 0.90f),
+                        Offset(w * 0.88f, h * 0.50f),
+                    ),
+                    w * 0.09f,
+                )
+                drawPath(jalur, warna)
+            }
+            "pause" -> {
+                val lebarBalok = w * 0.27f
+                val tinggiBalok = h * 0.80f
+                val atas = (h - tinggiBalok) / 2f
+                val celah = w * 0.15f
+                val kiri = (w - lebarBalok * 2f - celah) / 2f
+                val sudut = CornerRadius(w * 0.07f, w * 0.07f)
+                drawRoundRect(
+                    color = warna,
+                    topLeft = Offset(kiri, atas),
+                    size = Size(lebarBalok, tinggiBalok),
+                    cornerRadius = sudut,
+                )
+                drawRoundRect(
+                    color = warna,
+                    topLeft = Offset(kiri + lebarBalok + celah, atas),
+                    size = Size(lebarBalok, tinggiBalok),
+                    cornerRadius = sudut,
+                )
+            }
+            "prev", "next" -> {
+                val keKanan = jenis == "next"
+                fun x(fraksi: Float) = if (keKanan) w * fraksi else w * (1f - fraksi)
+                val atas = h * 0.14f
+                val bawah = h * 0.86f
+                val tengah = h * 0.50f
+                val jalur1 = segitiga(
+                    listOf(
+                        Offset(x(0.06f), atas),
+                        Offset(x(0.06f), bawah),
+                        Offset(x(0.52f), tengah),
+                    ),
+                    w * 0.07f,
+                )
+                val jalur2 = segitiga(
+                    listOf(
+                        Offset(x(0.48f), atas),
+                        Offset(x(0.48f), bawah),
+                        Offset(x(0.94f), tengah),
+                    ),
+                    w * 0.07f,
+                )
+                drawPath(jalur1, warna)
+                drawPath(jalur2, warna)
+            }
         }
     }
 }
@@ -4787,8 +4997,14 @@ fun PlayerScreen(
                                 bahaya = true,
                             ) {
                                 menuPemutar = false
-                                if (lagu.akunDrive.isNotBlank()) {
-                                    vm.beriTahu("Lagu Drive tidak bisa dihapus dari sini")
+                                if (lagu.akunDrive.isNotBlank() || lagu.serverId.isNotEmpty()) {
+                                    vm.beriTahu(
+                                        if (lagu.serverId.isNotEmpty()) {
+                                            "Lagu server tidak bisa dihapus dari sini"
+                                        } else {
+                                            "Lagu Drive tidak bisa dihapus dari sini"
+                                        }
+                                    )
                                 } else {
                                     penghapusPemutar.value = lagu
                                     val permintaan = MediaStore.createDeleteRequest(

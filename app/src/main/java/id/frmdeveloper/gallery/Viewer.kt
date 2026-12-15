@@ -1399,6 +1399,9 @@ private fun labelKualitas(w: Int, h: Int): String {
 }
 
 private fun jalurTampil(item: MediaItem): String {
+    if (item.serverId.isNotEmpty()) {
+        return "Server ${item.bucketName} • ${item.path}"
+    }
     if (item.isDrive) {
         return "Google Drive" +
             if (item.akunDrive.isNotBlank()) " • ${item.akunDrive}" else ""
@@ -1707,6 +1710,8 @@ fun ViewerScreen(
     // terus respon pas dilepas (teguran user 2026-11-07).
     val fraksiPanelAnim = remember { Animatable(0f) }
     var geserPanelPx by remember { mutableFloatStateOf(0f) }
+    var kecPanelPxMs by remember { mutableFloatStateOf(0f) }
+    var waktuSentuhPanel by remember { mutableLongStateOf(0L) }
     var tinggiLayarPx by remember { mutableIntStateOf(1) }
     var lagiSettle by remember { mutableStateOf(false) }
     LaunchedEffect(rincianTerbuka) {
@@ -1722,7 +1727,7 @@ fun ViewerScreen(
     val fraksiPanel = fraksiEfektif()
     fun selesaikanGeserPanel() {
         val efektif = fraksiEfektif()
-        if (efektif < 0.30f) {
+        if (efektif < 0.40f || (geserPanelPx > 40f && kecPanelPxMs > 0.9f)) {
             lagiSettle = true
             rincianTerbuka = false
             scope.launch {
@@ -1745,7 +1750,7 @@ fun ViewerScreen(
     }
     fun selesaikanBukaPanel() {
         val efektif = fraksiEfektif()
-        if (efektif > 0.16f) {
+        if (efektif > 0.07f || (geserPanelPx < -40f && kecPanelPxMs < -0.9f)) {
             lagiSettle = true
             rincianTerbuka = true
             scope.launch {
@@ -1789,7 +1794,10 @@ fun ViewerScreen(
             }
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragStart = { },
+                    onDragStart = {
+                        kecPanelPxMs = 0f
+                        waktuSentuhPanel = 0L
+                    },
                     onDragEnd = {
                         when {
                             rincianTerbuka -> selesaikanGeserPanel()
@@ -1814,6 +1822,12 @@ fun ViewerScreen(
                         }
                     },
                 ) { change, jumlah ->
+                    val dtPanel = (change.uptimeMillis - waktuSentuhPanel).coerceAtLeast(1L)
+                    if (waktuSentuhPanel != 0L) {
+                        kecPanelPxMs = 0.65f * kecPanelPxMs +
+                            0.35f * (jumlah / dtPanel.toFloat())
+                    }
+                    waktuSentuhPanel = change.uptimeMillis
                     if (rincianTerbuka) {
                         // Mode rincian: seret di area media ngeser panel
                         // LANGSUNG ngikutin jari (dua arah)
@@ -1856,7 +1870,7 @@ fun ViewerScreen(
                     labelOutputKustom = labelOutputKustom,
                     onToggleFavorite = { onToggleFavorite(item) },
                     onInfo = { rincianTerbuka = true },
-                    tampilBerbagi = !item.isDrive,
+                    tampilBerbagi = !item.isDrive && item.serverId.isEmpty(),
                     onShare = { shareItems(context, listOf(item)) },
                     onDelete = { onDelete(item) },
                     adaPrev = page > 0,
@@ -2018,7 +2032,7 @@ fun ViewerScreen(
                             label = "Favorit",
                             onClick = { onToggleFavorite(item) },
                         )
-                        if (!item.isDrive) {
+                        if (!item.isDrive && item.serverId.isEmpty()) {
                             FastOption(
                                 icon = Icons.Filled.Edit,
                                 label = "Ubah",
@@ -2045,7 +2059,7 @@ fun ViewerScreen(
                             label = "Rincian",
                             onClick = { rincianTerbuka = true },
                         )
-                        if (!item.isDrive) {
+                        if (!item.isDrive && item.serverId.isEmpty()) {
                             FastOption(
                                 icon = Icons.Filled.Share,
                                 label = "Berbagi",
