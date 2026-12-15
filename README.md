@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/frmdeveloper/gallery/releases/download/v1.107/GaleriFRM-v1.107.apk">
+  <a href="https://github.com/frmdeveloper/gallery/releases/download/v1.116/GaleriFRM-v1.116.apk">
     <img src="https://img.shields.io/badge/Download-GaleriFRM--v1.107.apk-007AFF?style=for-the-badge&logo=android&logoColor=white" alt="Download Galeri FRM APK" />
   </a>
   <br />
